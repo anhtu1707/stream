@@ -46,6 +46,7 @@
 
 extern volatile bool recording_paused;
 
+class AIChatDock;
 class ColorSelect;
 class OBSAbout;
 class OBSBasicAdvAudio;
@@ -443,6 +444,7 @@ private:
 
 	QPointer<OBSDock> controlsDock;
 	QPointer<OBSDock> mixerDock;
+	QPointer<AIChatDock> aiChatDock;
 
 public:
 	void AddDockWidget(QDockWidget *dock, Qt::DockWidgetArea area, bool extraBrowser = false);

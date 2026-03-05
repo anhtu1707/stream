@@ -141,6 +141,15 @@
           <normaloff>:/settings/images/settings/advanced.svg</normaloff>:/settings/images/settings/advanced.svg</iconset>
         </property>
        </item>
+       <item>
+        <property name="text">
+         <string>Basic.Settings.AIChat</string>
+        </property>
+        <property name="icon">
+         <iconset resource="obs.qrc">
+          <normaloff>:/settings/images/settings/general.svg</normaloff>:/settings/images/settings/general.svg</iconset>
+        </property>
+       </item>
       </widget>
      </item>
      <item>
@@ -8778,6 +8787,157 @@
              </widget>
             </item>
            </layout>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+       <widget class="QWidget" name="aiChatPage">
+        <layout class="QVBoxLayout" name="verticalLayout_AIChat">
+         <property name="leftMargin">
+          <number>9</number>
+         </property>
+         <property name="topMargin">
+          <number>0</number>
+         </property>
+         <property name="rightMargin">
+          <number>0</number>
+         </property>
+         <property name="bottomMargin">
+          <number>0</number>
+         </property>
+         <item>
+          <widget class="QScrollArea" name="aiChatScrollArea">
+           <property name="frameShape">
+            <enum>QFrame::NoFrame</enum>
+           </property>
+           <property name="frameShadow">
+            <enum>QFrame::Plain</enum>
+           </property>
+           <property name="lineWidth">
+            <number>0</number>
+           </property>
+           <property name="widgetResizable">
+            <bool>true</bool>
+           </property>
+           <widget class="QWidget" name="aiChatScrollAreaContents">
+            <property name="geometry">
+             <rect>
+              <x>0</x>
+              <y>0</y>
+              <width>755</width>
+              <height>600</height>
+             </rect>
+            </property>
+            <layout class="QVBoxLayout" name="verticalLayout_AIChatContents">
+             <property name="leftMargin">
+              <number>0</number>
+             </property>
+             <property name="topMargin">
+              <number>0</number>
+             </property>
+             <property name="rightMargin">
+              <number>0</number>
+             </property>
+             <property name="bottomMargin">
+              <number>0</number>
+             </property>
+             <item>
+              <widget class="QGroupBox" name="aiChatGeneralGroup">
+               <property name="title">
+                <string>Basic.Settings.AIChat.General</string>
+               </property>
+               <layout class="QFormLayout" name="aiChatFormLayout">
+                <property name="fieldGrowthPolicy">
+                 <enum>QFormLayout::AllNonFixedFieldsGrow</enum>
+                </property>
+                <property name="labelAlignment">
+                 <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
+                </property>
+                <property name="topMargin">
+                 <number>2</number>
+                </property>
+                <item row="0" column="0">
+                 <widget class="QLabel" name="aiProviderLabel">
+                  <property name="text">
+                   <string>Basic.Settings.AIChat.Provider</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="0" column="1">
+                 <widget class="QComboBox" name="aiProvider">
+                  <item>
+                   <property name="text">
+                    <string>OpenAI</string>
+                   </property>
+                  </item>
+                  <item>
+                   <property name="text">
+                    <string>Claude</string>
+                   </property>
+                  </item>
+                  <item>
+                   <property name="text">
+                    <string>Ollama</string>
+                   </property>
+                  </item>
+                 </widget>
+                </item>
+                <item row="1" column="0">
+                 <widget class="QLabel" name="aiApiKeyLabel">
+                  <property name="text">
+                   <string>Basic.Settings.AIChat.ApiKey</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="1" column="1">
+                 <widget class="QLineEdit" name="aiApiKey">
+                  <property name="echoMode">
+                   <enum>QLineEdit::Password</enum>
+                  </property>
+                 </widget>
+                </item>
+                <item row="2" column="0">
+                 <widget class="QLabel" name="aiModelLabel">
+                  <property name="text">
+                   <string>Basic.Settings.AIChat.Model</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="2" column="1">
+                 <widget class="QLineEdit" name="aiModel"/>
+                </item>
+                <item row="3" column="0">
+                 <widget class="QLabel" name="aiBaseUrlLabel">
+                  <property name="text">
+                   <string>Basic.Settings.AIChat.BaseUrl</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="3" column="1">
+                 <widget class="QLineEdit" name="aiBaseUrl">
+                  <property name="placeholderText">
+                   <string>Basic.Settings.AIChat.BaseUrl.Placeholder</string>
+                  </property>
+                 </widget>
+                </item>
+               </layout>
+              </widget>
+             </item>
+             <item>
+              <spacer name="aiChatVerticalSpacer">
+               <property name="orientation">
+                <enum>Qt::Vertical</enum>
+               </property>
+               <property name="sizeHint" stdset="0">
+                <size>
+                 <width>20</width>
+                 <height>40</height>
+                </size>
+               </property>
+              </spacer>
+             </item>
+            </layout>
+           </widget>
           </widget>
          </item>
         </layout>

@@ -1,128 +1,24 @@
 #include "AutoUpdateThread.hpp"
-#include "ui_OBSUpdate.h"
 
 #include <OBSApp.hpp>
-#include <dialogs/OBSUpdate.hpp>
-#include <updater/manifest.hpp>
-#include <utility/WhatsNewInfoThread.hpp>
-#include <utility/update-helpers.hpp>
-
 #include <qt-wrappers.hpp>
 
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <shellapi.h>
+#include <QNetworkAccessManager>
+#include <QNetworkRequest>
+#include <QNetworkReply>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QDesktopServices>
+#include <QUrl>
+#include <QEventLoop>
 
 #include "moc_AutoUpdateThread.cpp"
 
 /* ------------------------------------------------------------------------ */
 
-#ifndef WIN_MANIFEST_URL
-#define WIN_MANIFEST_URL "https://obsproject.com/update_studio/manifest.json"
-#endif
-
-#ifndef WIN_MANIFEST_BASE_URL
-#define WIN_MANIFEST_BASE_URL "https://obsproject.com/update_studio/"
-#endif
-
-#ifndef WIN_BRANCHES_URL
-#define WIN_BRANCHES_URL "https://obsproject.com/update_studio/branches.json"
-#endif
-
-#ifndef WIN_DEFAULT_BRANCH
-#define WIN_DEFAULT_BRANCH "stable"
-#endif
-
-#ifndef WIN_UPDATER_URL
-#define WIN_UPDATER_URL "https://obsproject.com/update_studio/updater.exe"
-#endif
-
-/* ------------------------------------------------------------------------ */
-
-using namespace std;
-using namespace updater;
-
-extern char *GetConfigPathPtr(const char *name);
-
-static bool ParseUpdateManifest(const char *manifest_data, bool *updatesAvailable, string &notes, string &updateVer,
-				const string &branch)
-try {
-	constexpr uint64_t currentVersion = (uint64_t)LIBOBS_API_VER << 16ULL | OBS_RELEASE_CANDIDATE << 8ULL |
-					    OBS_BETA;
-	constexpr bool isPreRelease = currentVersion & 0xffff || std::char_traits<char>::length(OBS_COMMIT);
-
-	json manifestContents = json::parse(manifest_data);
-	Manifest manifest = manifestContents.get<Manifest>();
-
-	if (manifest.version_major == 0 && manifest.commit.empty())
-		throw strprintf("Invalid version number: %d.%d.%d", manifest.version_major, manifest.version_minor,
-				manifest.version_patch);
-
-	notes = manifest.notes;
-
-	if (manifest.commit.empty()) {
-		uint64_t new_ver = MAKE_SEMANTIC_VERSION((uint64_t)manifest.version_major,
-							 (uint64_t)manifest.version_minor,
-							 (uint64_t)manifest.version_patch);
-		new_ver <<= 16;
-		/* RC builds are shifted so that rc1 and beta1 versions do not result
-		 * in the same new_ver. */
-		if (manifest.rc > 0)
-			new_ver |= (uint64_t)manifest.rc << 8;
-		else if (manifest.beta > 0)
-			new_ver |= (uint64_t)manifest.beta;
-
-		updateVer = to_string(new_ver);
-
-		/* When using a pre-release build or non-default branch we only check if
-		 * the manifest version is different, so that it can be rolled back. */
-		if (branch != WIN_DEFAULT_BRANCH || isPreRelease)
-			*updatesAvailable = new_ver != currentVersion;
-		else
-			*updatesAvailable = new_ver > currentVersion;
-	} else {
-		/* Test or nightly builds may not have a (valid) version number,
-		 * so compare commit hashes instead. */
-		updateVer = manifest.commit.substr(0, 8);
-		*updatesAvailable = !currentVersion || manifest.commit.compare(0, strlen(OBS_COMMIT), OBS_COMMIT) != 0;
-	}
-
-	return true;
-
-} catch (string &text) {
-	blog(LOG_WARNING, "%s: %s", __FUNCTION__, text.c_str());
-	return false;
-}
-
-/* ------------------------------------------------------------------------ */
-
-bool GetBranchAndUrl(string &selectedBranch, string &manifestUrl)
-{
-	const char *config_branch = config_get_string(App()->GetAppConfig(), "General", "UpdateBranch");
-	if (!config_branch)
-		return true;
-
-	bool found = false;
-	for (const UpdateBranch &branch : App()->GetBranches()) {
-		if (branch.name != config_branch)
-			continue;
-		/* A branch that is found but disabled will just silently fall back to
-		 * the default. But if the branch was removed entirely, the user should
-		 * be warned, so leave this false *only* if the branch was removed. */
-		found = true;
-
-		if (branch.is_enabled) {
-			selectedBranch = branch.name.toStdString();
-			if (branch.name != WIN_DEFAULT_BRANCH) {
-				manifestUrl = WIN_MANIFEST_BASE_URL;
-				manifestUrl += "manifest_" + branch.name.toStdString() + ".json";
-			}
-		}
-		break;
-	}
-
-	return found;
-}
+#define GITHUB_API_URL "https://api.github.com/repos/anhtu1707/stream/releases/latest"
+#define CURRENT_VERSION "1.0.0"
 
 /* ------------------------------------------------------------------------ */
 
@@ -137,196 +33,137 @@ void AutoUpdateThread::info(const QString &title, const QString &text)
 				  Q_ARG(QString, text));
 }
 
-int AutoUpdateThread::queryUpdateSlot(bool localManualUpdate, const QString &text)
+/* ------------------------------------------------------------------------ */
+
+static bool CompareVersions(const QString &remoteTag, bool *updateAvailable)
 {
-	OBSUpdate updateDlg(App()->GetMainWindow(), localManualUpdate, text);
-	return updateDlg.exec();
+	QString remote = remoteTag;
+	if (remote.startsWith("v") || remote.startsWith("V"))
+		remote = remote.mid(1);
+
+	QString current = CURRENT_VERSION;
+
+	QStringList remoteParts = remote.split(".");
+	QStringList currentParts = current.split(".");
+
+	for (int i = 0; i < 3; i++) {
+		int r = (i < remoteParts.size()) ? remoteParts[i].toInt() : 0;
+		int c = (i < currentParts.size()) ? currentParts[i].toInt() : 0;
+
+		if (r > c) {
+			*updateAvailable = true;
+			return true;
+		} else if (r < c) {
+			*updateAvailable = false;
+			return true;
+		}
+	}
+
+	*updateAvailable = false;
+	return true;
 }
 
-int AutoUpdateThread::queryUpdate(bool localManualUpdate, const char *text_utf8)
-{
-	int ret = OBSUpdate::No;
-	QString text = text_utf8;
-	QMetaObject::invokeMethod(this, "queryUpdateSlot", Qt::BlockingQueuedConnection, Q_RETURN_ARG(int, ret),
-				  Q_ARG(bool, localManualUpdate), Q_ARG(QString, text));
-	return ret;
-}
-
-bool AutoUpdateThread::queryRepairSlot()
-{
-	QMessageBox::StandardButton res =
-		OBSMessageBox::question(App()->GetMainWindow(), QTStr("Updater.RepairConfirm.Title"),
-					QTStr("Updater.RepairConfirm.Text"), QMessageBox::Yes | QMessageBox::Cancel);
-
-	return res == QMessageBox::Yes;
-}
-
-bool AutoUpdateThread::queryRepair()
-{
-	bool ret = false;
-	QMetaObject::invokeMethod(this, "queryRepairSlot", Qt::BlockingQueuedConnection, Q_RETURN_ARG(bool, ret));
-	return ret;
-}
+/* ------------------------------------------------------------------------ */
 
 void AutoUpdateThread::run()
 try {
-	string text;
-	string branch = WIN_DEFAULT_BRANCH;
-	string manifestUrl = WIN_MANIFEST_URL;
-	vector<string> extraHeaders;
-	bool updatesAvailable = false;
-
 	struct FinishedTrigger {
 		inline ~FinishedTrigger() { QMetaObject::invokeMethod(App()->GetMainWindow(), "updateCheckFinished"); }
 	} finishedTrigger;
 
 	/* ----------------------------------- *
-	 * get branches from server            */
+	 * fetch latest release from GitHub    */
 
-	if (FetchAndVerifyFile("branches", "obs-studio\\updates\\branches.json", WIN_BRANCHES_URL, &text))
-		App()->SetBranchData(text);
+	QNetworkAccessManager manager;
+	QNetworkRequest request;
+	request.setUrl(QUrl(GITHUB_API_URL));
+	request.setRawHeader("Accept", "application/vnd.github.v3+json");
+	request.setRawHeader("User-Agent", "OBS-Studio-Custom-Updater");
 
-	/* ----------------------------------- *
-	 * check branch and get manifest url   */
+	QEventLoop loop;
+	QNetworkReply *reply = manager.get(request);
+	QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+	loop.exec();
 
-	if (!GetBranchAndUrl(branch, manifestUrl)) {
-		config_set_string(App()->GetAppConfig(), "General", "UpdateBranch", WIN_DEFAULT_BRANCH);
-		info(QTStr("Updater.BranchNotFound.Title"), QTStr("Updater.BranchNotFound.Text"));
-	}
-
-	/* allow server to know if this was a manual update check in case
-	 * we want to allow people to bypass a configured rollout rate */
-	if (manualUpdate)
-		extraHeaders.emplace_back("X-OBS2-ManualUpdate: 1");
-
-	/* ----------------------------------- *
-	 * get manifest from server            */
-
-	text.clear();
-	if (!FetchAndVerifyFile("manifest", "obs-studio\\updates\\manifest.json", manifestUrl.c_str(), &text,
-				extraHeaders))
-		return;
-
-	/* ----------------------------------- *
-	 * check manifest for update           */
-
-	string notes;
-	string updateVer;
-
-	if (!ParseUpdateManifest(text.c_str(), &updatesAvailable, notes, updateVer, branch))
-		throw string("Failed to parse manifest");
-
-	if (!updatesAvailable && !repairMode) {
+	if (reply->error() != QNetworkReply::NoError) {
 		if (manualUpdate)
-			info(QTStr("Updater.NoUpdatesAvailable.Title"), QTStr("Updater.NoUpdatesAvailable.Text"));
-		return;
-	} else if (updatesAvailable && repairMode) {
-		info(QTStr("Updater.RepairButUpdatesAvailable.Title"), QTStr("Updater.RepairButUpdatesAvailable.Text"));
+			info(QTStr("Updater.FailedToLaunch"),
+			     QString("Failed to check for updates: %1").arg(reply->errorString()));
+		reply->deleteLater();
 		return;
 	}
 
-	/* ----------------------------------- *
-	 * skip this version if set to skip    */
+	QByteArray responseData = reply->readAll();
+	reply->deleteLater();
 
-	const char *skipUpdateVer = config_get_string(App()->GetAppConfig(), "General", "SkipUpdateVersion");
-	if (!manualUpdate && !repairMode && skipUpdateVer && updateVer == skipUpdateVer)
+	/* ----------------------------------- *
+	 * parse GitHub API response           */
+
+	QJsonDocument doc = QJsonDocument::fromJson(responseData);
+	if (!doc.isObject()) {
+		if (manualUpdate)
+			info(QTStr("Updater.FailedToLaunch"), "Failed to parse update response.");
 		return;
+	}
 
-	/* ----------------------------------- *
-	 * fetch updater module                */
+	QJsonObject root = doc.object();
+	QString tagName = root["tag_name"].toString();
+	QString releaseName = root["name"].toString();
+	QString releaseBody = root["body"].toString();
+	QString htmlUrl = root["html_url"].toString();
 
-	if (!FetchAndVerifyFile("updater", "obs-studio\\updates\\updater.exe", WIN_UPDATER_URL, nullptr))
-		return;
-
-	/* ----------------------------------- *
-	 * query user for update               */
-
-	if (repairMode) {
-		if (!queryRepair())
-			return;
-	} else {
-		int queryResult = queryUpdate(manualUpdate, notes.c_str());
-
-		if (queryResult == OBSUpdate::No) {
-			if (!manualUpdate) {
-				long long t = (long long)time(nullptr);
-				config_set_int(App()->GetAppConfig(), "General", "LastUpdateCheck", t);
-			}
-			return;
-
-		} else if (queryResult == OBSUpdate::Skip) {
-			config_set_string(App()->GetAppConfig(), "General", "SkipUpdateVersion", updateVer.c_str());
-			return;
+	/* Get download URL from assets */
+	QString downloadUrl = htmlUrl;
+	QJsonArray assets = root["assets"].toArray();
+	for (const QJsonValue &val : assets) {
+		QJsonObject asset = val.toObject();
+		QString assetName = asset["name"].toString();
+		if (assetName.endsWith(".exe") || assetName.endsWith(".zip")) {
+			downloadUrl = asset["browser_download_url"].toString();
+			break;
 		}
 	}
 
-	/* ----------------------------------- *
-	 * get working dir                     */
-
-	wchar_t cwd[MAX_PATH];
-	GetModuleFileNameW(nullptr, cwd, _countof(cwd) - 1);
-	wchar_t *p = wcsrchr(cwd, '\\');
-	if (p)
-		*p = 0;
+	if (tagName.isEmpty()) {
+		if (manualUpdate)
+			info(QTStr("Updater.FailedToLaunch"), "Could not determine latest version.");
+		return;
+	}
 
 	/* ----------------------------------- *
-	 * execute updater                     */
+	 * compare versions                    */
 
-	BPtr<char> updateFilePath = GetAppConfigPathPtr("obs-studio\\updates\\updater.exe");
-	BPtr<wchar_t> wUpdateFilePath;
+	bool updateAvailable = false;
+	if (!CompareVersions(tagName, &updateAvailable))
+		return;
 
-	size_t size = os_utf8_to_wcs_ptr(updateFilePath, 0, &wUpdateFilePath);
-	if (!size)
-		throw string("Could not convert updateFilePath to wide");
-
-	/* note, can't use CreateProcess to launch as admin. */
-	SHELLEXECUTEINFO execInfo = {};
-
-	execInfo.cbSize = sizeof(execInfo);
-	execInfo.lpFile = wUpdateFilePath;
-
-	string parameters;
-	if (branch != WIN_DEFAULT_BRANCH)
-		parameters += "--branch=" + branch;
-
-	obs_cmdline_args obs_args = obs_get_cmdline_args();
-	for (int idx = 1; idx < obs_args.argc; idx++) {
-		if (!parameters.empty())
-			parameters += " ";
-
-		parameters += obs_args.argv[idx];
+	if (!updateAvailable) {
+		if (manualUpdate)
+			info(QTStr("Updater.NoUpdatesAvailable.Title"), QTStr("Updater.NoUpdatesAvailable.Text"));
+		return;
 	}
 
-	/* Portable mode can be enabled via sentinel files, so copying the
-	 * command line doesn't guarantee the flag to be there. */
-	if (App()->IsPortableMode() && parameters.find("--portable") == string::npos) {
-		if (!parameters.empty())
-			parameters += " ";
-		parameters += "--portable";
-	}
+	/* ----------------------------------- *
+	 * show update dialog                  */
 
-	BPtr<wchar_t> lpParameters;
-	size = os_utf8_to_wcs_ptr(parameters.c_str(), 0, &lpParameters);
-	if (!size && !parameters.empty())
-		throw string("Could not convert parameters to wide");
+	QString updateText = QString("<h3>%1 %2</h3><p>%3</p>").arg(
+		"Phiên bản mới:", tagName, releaseBody.left(500));
 
-	execInfo.lpParameters = lpParameters;
-	execInfo.lpDirectory = cwd;
-	execInfo.nShow = SW_SHOWNORMAL;
+	QMetaObject::invokeMethod(
+		App()->GetMainWindow(),
+		[updateText, downloadUrl]() {
+			QMessageBox::StandardButton btn = OBSMessageBox::question(
+				App()->GetMainWindow(),
+				"Cập nhật mới",
+				updateText + "\n\nBạn có muốn tải về không?",
+				QMessageBox::Yes | QMessageBox::No);
 
-	if (!ShellExecuteEx(&execInfo)) {
-		QString msg = QTStr("Updater.FailedToLaunch");
-		info(msg, msg);
-		throw strprintf("Can't launch updater '%s': %d", updateFilePath.Get(), GetLastError());
-	}
+			if (btn == QMessageBox::Yes) {
+				QDesktopServices::openUrl(QUrl(downloadUrl));
+			}
+		},
+		Qt::BlockingQueuedConnection);
 
-	/* force OBS to perform another update check immediately after updating
-	 * in case of issues with the new version */
-	config_set_int(App()->GetAppConfig(), "General", "LastUpdateCheck", 0);
-	config_set_string(App()->GetAppConfig(), "General", "SkipUpdateVersion", "0");
-
-	QMetaObject::invokeMethod(App()->GetMainWindow(), "close");
-
-} catch (string &text) {
-	blog(LOG_WARNING, "%s: %s", __FUNCTION__, text.c_str());
+} catch (...) {
+	blog(LOG_WARNING, "%s: Unknown error occurred during update check", __FUNCTION__);
 }

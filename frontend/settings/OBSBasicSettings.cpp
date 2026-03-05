@@ -310,6 +310,7 @@ void RestrictResetBitrates(initializer_list<QComboBox *> boxes, int maxbitrate);
 #define APPEAR_CHANGED  &OBSBasicSettings::AppearanceChanged
 #define ADV_CHANGED     &OBSBasicSettings::AdvancedChanged
 #define ADV_RESTART     &OBSBasicSettings::AdvancedChangedRestart
+#define AICHAT_CHANGED  &OBSBasicSettings::AIChatChanged
 /* clang-format on */
 
 OBSBasicSettings::OBSBasicSettings(QWidget *parent)
@@ -553,6 +554,11 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	HookWidget(ui->hotkeyFocusType,      COMBO_CHANGED,  ADV_CHANGED);
 	HookWidget(ui->autoRemux,            CHECK_CHANGED,  ADV_CHANGED);
 	HookWidget(ui->dynBitrate,           CHECK_CHANGED,  ADV_CHANGED);
+
+	HookWidget(ui->aiProvider,           COMBO_CHANGED,  AICHAT_CHANGED);
+	HookWidget(ui->aiApiKey,             EDIT_CHANGED,   AICHAT_CHANGED);
+	HookWidget(ui->aiModel,              EDIT_CHANGED,   AICHAT_CHANGED);
+	HookWidget(ui->aiBaseUrl,            EDIT_CHANGED,   AICHAT_CHANGED);
 	/* clang-format on */
 
 #define ADD_HOTKEY_FOCUS_TYPE(s) ui->hotkeyFocusType->addItem(QTStr("Basic.Settings.Advanced.Hotkeys." s), s)
@@ -864,6 +870,10 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	connect(ui->advOutRecTrack6, &QCheckBox::clicked, this, &OBSBasicSettings::AdvOutRecCheckWarnings);
 	connect(ui->advOutRecFormat, &QComboBox::currentIndexChanged, this, &OBSBasicSettings::AdvOutRecCheckWarnings);
 	connect(ui->advOutRecEncoder, &QComboBox::currentIndexChanged, this, &OBSBasicSettings::AdvOutRecCheckWarnings);
+
+	ui->aiApiKey->setAccessibleName(QTStr("Basic.Settings.AIChat.ApiKey"));
+	ui->aiModel->setAccessibleName(QTStr("Basic.Settings.AIChat.Model"));
+	ui->aiBaseUrl->setAccessibleName(QTStr("Basic.Settings.AIChat.BaseUrl"));
 
 	// Check codec compatibility when format (container) changes
 	connect(ui->advOutRecFormat, &QComboBox::currentIndexChanged, this, &OBSBasicSettings::AdvOutRecCheckCodecs);
@@ -2927,6 +2937,8 @@ void OBSBasicSettings::LoadSettings(bool changedOnly)
 		LoadAppearanceSettings();
 	if (!changedOnly || advancedChanged)
 		LoadAdvancedSettings();
+	if (!changedOnly || aiChatChanged)
+		LoadAIChatSettings();
 }
 
 void OBSBasicSettings::SaveGeneralSettings()
@@ -3641,6 +3653,8 @@ void OBSBasicSettings::SaveSettings()
 		SaveAdvancedSettings();
 	if (appearanceChanged)
 		SaveAppearanceSettings();
+	if (aiChatChanged)
+		SaveAIChatSettings();
 	if (videoChanged || advancedChanged)
 		main->ResetVideo();
 
@@ -5814,4 +5828,39 @@ void OBSBasicSettings::AdvAudioEncodersChanged()
 	RestrictResetBitrates({ui->advOutTrack1Bitrate, ui->advOutTrack2Bitrate, ui->advOutTrack3Bitrate,
 			       ui->advOutTrack4Bitrate, ui->advOutTrack5Bitrate, ui->advOutTrack6Bitrate},
 			      320);
+}
+void OBSBasicSettings::LoadAIChatSettings()
+{
+	loading = true;
+
+	const char *provider = config_get_string(App()->GetUserConfig(), "AIChat", "Provider");
+	const char *apiKey = config_get_string(App()->GetUserConfig(), "AIChat", "ApiKey");
+	const char *model = config_get_string(App()->GetUserConfig(), "AIChat", "Model");
+	const char *baseUrl = config_get_string(App()->GetUserConfig(), "AIChat", "BaseUrl");
+
+	if (!provider || !*provider) provider = "OpenAI";
+	if (!model || !*model) model = "gpt-4o";
+
+	SetComboByName(ui->aiProvider, provider);
+	ui->aiApiKey->setText(apiKey);
+	ui->aiModel->setText(model);
+	ui->aiBaseUrl->setText(baseUrl);
+
+	loading = false;
+}
+
+void OBSBasicSettings::SaveAIChatSettings()
+{
+	config_set_string(App()->GetUserConfig(), "AIChat", "Provider", QT_TO_UTF8(ui->aiProvider->currentText()));
+	config_set_string(App()->GetUserConfig(), "AIChat", "ApiKey", QT_TO_UTF8(ui->aiApiKey->text()));
+	config_set_string(App()->GetUserConfig(), "AIChat", "Model", QT_TO_UTF8(ui->aiModel->text()));
+	config_set_string(App()->GetUserConfig(), "AIChat", "BaseUrl", QT_TO_UTF8(ui->aiBaseUrl->text()));
+}
+
+void OBSBasicSettings::AIChatChanged()
+{
+	if (!loading) {
+		aiChatChanged = true;
+		EnableApplyButton(true);
+	}
 }
